@@ -5,16 +5,15 @@ import requests
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
-# Configuración (MLV = Mercado Libre Venezuela)
 SITE_ID = os.getenv("ML_SITE_ID", "MLV")
-QUERY = os.getenv("ML_QUERY", "freidora de aire")
-LIMIT = int(os.getenv("ML_LIMIT", "30"))
+QUERY = "docena"
+LIMIT = 50
 TOKEN = os.getenv("MERCADOLIBRE_TOKEN", "").strip()
 
 
-def fetch_items(site_id: str, query: str, limit: int, token: str = "") -> list[dict]:
+def fetch_cheapest_items(site_id: str, query: str, limit: int, token: str = "") -> list[dict]:
     url = f"https://api.mercadolibre.com/sites/{site_id}/search"
-    params = {"q": query, "limit": limit}
+    params = {"q": query, "sort": "price_asc", "limit": limit}
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -39,91 +38,66 @@ def fetch_items(site_id: str, query: str, limit: int, token: str = "") -> list[d
                 "permalink": item.get("permalink"),
             }
         )
-    return rows
-
-
-def build_dataframe(rows: list[dict]) -> pd.DataFrame:
-    if not rows:
-        return pd.DataFrame(
-            columns=[
-                "id",
-                "titulo",
-                "precio",
-                "moneda",
-                "condicion",
-                "envio_gratis",
-                "vendedor_id",
-                "permalink",
-                "oportunidad_score",
-            ]
-        )
 
     df = pd.DataFrame(rows)
-    df["precio"] = pd.to_numeric(df["precio"], errors="coerce")
-    df = df.dropna(subset=["precio"]).copy()
-
     if df.empty:
-        df["oportunidad_score"] = []
-        return df
+        return []
 
-    mediana = df["precio"].median()
-    # Puntaje simple: más alto si está por debajo de la mediana y tiene envío gratis
-    descuento_rel = ((mediana - df["precio"]) / mediana).clip(-1, 1)
-    bonus_envio = df["envio_gratis"].astype(float) * 0.25
-    df["oportunidad_score"] = (descuento_rel + bonus_envio).round(3)
-
-    return df.sort_values(by="oportunidad_score", ascending=False).reset_index(drop=True)
+    df["precio"] = pd.to_numeric(df["precio"], errors="coerce")
+    df = df.dropna(subset=["precio"]).sort_values(by="precio", ascending=True).head(limit)
+    return df.to_dict(orient="records")
 
 
-def export_excel(df: pd.DataFrame, output_path: str) -> None:
+def export_excel(rows: list[dict], output_path: str) -> None:
+    cols = ["id", "titulo", "precio", "moneda", "condicion", "envio_gratis", "vendedor_id", "permalink"]
+    df = pd.DataFrame(rows, columns=cols)
     with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="Oportunidades")
+        df.to_excel(writer, index=False, sheet_name="Docena_Mas_Baratos")
 
 
-def export_pdf(df: pd.DataFrame, output_path: str, query: str) -> None:
+def export_pdf(rows: list[dict], output_path: str) -> None:
     c = canvas.Canvas(output_path, pagesize=letter)
-    width, height = letter
+    _, height = letter
     y = height - 50
 
     c.setFont("Helvetica-Bold", 14)
-    c.drawString(40, y, f"Reporte Mercado Libre ({SITE_ID}) - {query}")
+    c.drawString(40, y, f"Top 50 mas baratos ({SITE_ID}) - {QUERY}")
     y -= 20
 
     c.setFont("Helvetica", 9)
-    c.drawString(40, y, f"Generado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Items: {len(df)}")
+    c.drawString(40, y, f"Generado: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Items: {len(rows)}")
     y -= 25
 
     c.setFont("Helvetica", 8)
-    for _, row in df.head(35).iterrows():
-        if y < 60:
+    for idx, row in enumerate(rows, start=1):
+        if y < 55:
             c.showPage()
             c.setFont("Helvetica", 8)
             y = height - 50
 
-        titulo = str(row.get("titulo", ""))[:58]
+        titulo = str(row.get("titulo", ""))[:62]
         precio = row.get("precio", "")
         moneda = row.get("moneda", "")
-        score = row.get("oportunidad_score", "")
-        line = f"{precio} {moneda} | score {score} | {titulo}"
+        line = f"{idx:02d}. {precio} {moneda} | {titulo}"
         c.drawString(40, y, line)
-        y -= 14
+        y -= 13
 
     c.save()
 
 
 def main() -> None:
-    rows = fetch_items(SITE_ID, QUERY, LIMIT, TOKEN)
-    df = build_dataframe(rows)
+    rows = fetch_cheapest_items(SITE_ID, QUERY, LIMIT, TOKEN)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    excel_file = f"reporte_ml_{stamp}.xlsx"
-    pdf_file = f"reporte_ml_{stamp}.pdf"
+    excel_file = f"reporte_docena_{stamp}.xlsx"
+    pdf_file = f"reporte_docena_{stamp}.pdf"
 
-    export_excel(df, excel_file)
-    export_pdf(df, pdf_file, QUERY)
+    export_excel(rows, excel_file)
+    export_pdf(rows, pdf_file)
 
-    print(f"Listo: {excel_file} y {pdf_file} ({len(df)} registros)")
+    print(f"Listo: {excel_file} y {pdf_file} ({len(rows)} registros)")
 
 
 if __name__ == "__main__":
     main()
+
