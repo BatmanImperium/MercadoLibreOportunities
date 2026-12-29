@@ -1,10 +1,10 @@
 
 name: Generar Reporte Mercado Libre
 
-on:
-  schedule:
-    - cron: '0 8 * * *' # 8:00 AM. UTC (4:00 AM VET)
-  workflow_dispatch:
+on: 
+  push:
+    branches:
+      - main
 
 jobs:
   build:
