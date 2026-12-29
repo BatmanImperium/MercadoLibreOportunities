@@ -14,7 +14,7 @@ TOKEN = os.getenv("MERCADOLIBRE_TOKEN", "").strip()
 def fetch_cheapest_items(site_id: str, query: str, limit: int, token: str = "") -> list[dict]:
     url = f"https://api.mercadolibre.com/sites/{site_id}/search"
     params = {"q": query, "sort": "price_asc", "limit": limit}
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
