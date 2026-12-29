@@ -1,24 +1,60 @@
 import os
+import time
 from datetime import datetime
 import pandas as pd
 import requests
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
-SITE_ID = os.getenv("ML_SITE_ID", "MLV")
-QUERY = "docena"
-LIMIT = 50
+SITE_ID = os.getenv("ML_SITE_ID", "MLV").strip() or "MLV"
+QUERY = os.getenv("ML_QUERY", "docena").strip() or "docena"
+LIMIT = int(os.getenv("ML_LIMIT", "50"))
 TOKEN = os.getenv("MERCADOLIBRE_TOKEN", "").strip()
-#h
+ALLOW_EMPTY = os.getenv("ML_ALLOW_EMPTY", "0").strip().lower() in {"1", "true", "yes"}
+
 
 def fetch_cheapest_items(site_id: str, query: str, limit: int, token: str = "") -> list[dict]:
     url = f"https://api.mercadolibre.com/sites/{site_id}/search"
     params = {"q": query, "sort": "price_asc", "limit": limit}
-    headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "es-VE,es;q=0.9,en;q=0.8",
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Referer": "https://www.mercadolibre.com/",
+        "Connection": "keep-alive",
+    }
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    resp = requests.get(url, params=params, headers=headers, timeout=20)
+    resp = None
+    for attempt in range(1, 4):
+        resp = requests.get(url, params=params, headers=headers, timeout=25)
+        if resp.status_code == 200:
+            break
+        if resp.status_code in (403, 429, 500, 502, 503, 504) and attempt < 3:
+            time.sleep(2 * attempt)
+            continue
+        break
+
+    if resp is None:
+        raise RuntimeError("No se recibió respuesta de Mercado Libre.")
+
+    if resp.status_code == 403:
+        snippet = resp.text[:300].replace("\n", " ")
+        msg = (
+            f"403 Forbidden en Mercado Libre ({url}). "
+            f"TOKEN_CONFIGURADO={'SI' if token else 'NO'}. "
+            f"Respuesta: {snippet}"
+        )
+        if ALLOW_EMPTY:
+            print(f"AVISO: {msg} -> Se generará reporte vacío por ML_ALLOW_EMPTY=1.")
+            return []
+        raise requests.HTTPError(msg, response=resp)
+
     resp.raise_for_status()
     data = resp.json()
 
@@ -69,6 +105,11 @@ def export_pdf(rows: list[dict], output_path: str) -> None:
     y -= 25
 
     c.setFont("Helvetica", 8)
+    if not rows:
+        c.drawString(40, y, "Sin resultados (posible bloqueo 403 desde runner de GitHub Actions).")
+        c.save()
+        return
+
     for idx, row in enumerate(rows, start=1):
         if y < 55:
             c.showPage()
@@ -100,4 +141,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
